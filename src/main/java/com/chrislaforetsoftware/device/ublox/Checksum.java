@@ -28,5 +28,6 @@ public class Checksum {
             ck_b += ck_a;
             ck_b &= 0xff;
         }
+        return new Checksum(ck_a, ck_b);
     }
 }

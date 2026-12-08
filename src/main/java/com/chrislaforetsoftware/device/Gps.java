@@ -45,14 +45,14 @@ public class Gps extends I2CBuilder {
         messageBuffer[1] = PORT_CONFIG_BYTE_1;
         messageBuffer[2] = PORT_CONFIG_CLASS;
         messageBuffer[3] = PORT_CONFIG_ID;
-        messageBuffer[4] = (byte)PORT_CONFIG_MESSAGE_LENGTH & 0xff;
-        messageBuffer[5] = (byte)(PORT_CONFIG_MESSAGE_LENGTH >> 8) & 0xff
+        messageBuffer[4] = (byte)(PORT_CONFIG_MESSAGE_LENGTH & 0xff);
+        messageBuffer[5] = (byte)((PORT_CONFIG_MESSAGE_LENGTH >> 8) & 0xff);
         messageBuffer[6] = 0;
         final Checksum checksum = Checksum.calculate(messageBuffer, 2, 5);
         messageBuffer[7] = (byte)checksum.getCkA();
         messageBuffer[8] = (byte)checksum.getCkB();
 
-        writeBytesTo(messageBuffer, messageBuffer.length, );
+        writeBytesTo(messageBuffer, messageBuffer.length, DDC_WRITE_ADDRESS);
 
         // send configuration save
     }
