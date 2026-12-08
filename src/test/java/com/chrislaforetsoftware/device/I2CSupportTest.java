@@ -2,6 +2,8 @@ package com.chrislaforetsoftware.device;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class I2CSupportTest {
@@ -81,6 +83,67 @@ class I2CSupportTest {
         assertEquals(-1L, I2CSupport.toSignedInt32((byte)0xff, (byte)0xff, (byte)0xff, (byte)0xff));
         assertEquals(-2147483648L, I2CSupport.toSignedInt32((byte)0x00, (byte)0x00, (byte)0x00, (byte)0x80));
         assertEquals(2147483647L, I2CSupport.toSignedInt32((byte)0xff, (byte)0xff, (byte)0xff, (byte)0x7f));
+    }
+
+    @Test
+    void givenNMEAString_whenEndsWithCarriageReturnLineFeed_thenReturnsLineWithoutLineEnding() {
+        final Optional<String> line = I2CSupport.validateNMEALine("$GNVTG,,T,,M,0.252,N,0.466,K,A*3C\r\n");
+        assertTrue(line.isPresent());
+        assertEquals("$GNVTG,,T,,M,0.252,N,0.466,K,A*3C", line.get());
+    }
+
+    @Test
+    void givenNMEAString_whenEndsWithCarriageReturnOnly_thenIsValid() {
+        assertTrue(I2CSupport.validateNMEALine("$GNVTG,,T,,M,0.252,N,0.466,K,A*3C\r").isPresent());
+    }
+
+    @Test
+    void givenNMEAString_whenCarriageReturnInsideSentence_thenReturnsOptionalEmpty() {
+        assertTrue(I2CSupport.validateNMEALine("$GNVTG,,T,,M,0.252\r,N,0.466,K,A*3C").isEmpty());
+    }
+
+    @Test
+    void givenNMEAString_whenNoChecksumDelimiter_thenReturnsOptionalEmpty() {
+        assertTrue(I2CSupport.validateNMEALine("$GNVTG,,T,,M,0.252,N,0.466,K,A").isEmpty());
+    }
+
+    @Test
+    void givenNMEAString_whenChecksumNotHexadecimal_thenReturnsOptionalEmpty() {
+        assertTrue(I2CSupport.validateNMEALine("$GNVTG,,T,,M,0.252,N,0.466,K,A*ZZ").isEmpty());
+    }
+
+    @Test
+    void givenNMEAString_whenChecksumHasSignOrWrongLength_thenReturnsOptionalEmpty() {
+        assertTrue(I2CSupport.validateNMEALine("$GNVTG,,T,,M,0.252,N,0.466,K,A*+C").isEmpty());
+        assertTrue(I2CSupport.validateNMEALine("$GNVTG,,T,,M,0.252,N,0.466,K,A*C").isEmpty());
+        assertTrue(I2CSupport.validateNMEALine("$GNVTG,,T,,M,0.252,N,0.466,K,A*03C").isEmpty());
+        assertTrue(I2CSupport.validateNMEALine("$GNVTG,,T,,M,0.252,N,0.466,K,A*").isEmpty());
+    }
+
+    @Test
+    void givenNMEAString_whenLowerCaseChecksum_thenIsValid() {
+        assertTrue(I2CSupport.validateNMEALine("$GNRMC,020232.00,V,,,,,,,081226,,,N*6d").isPresent());
+    }
+
+    @Test
+    void givenSentencesCapturedFromTheReceiver_whenValidating_thenAllAreValid() {
+        final String[] captured = {
+            "$GNRMC,020232.00,V,,,,,,,081226,,,N*6D",
+            "$GNVTG,,,,,,,,,N*2E",
+            "$GNGGA,020232.00,,,,,0,03,4.65,,,,,,*4D",
+            "$GNGSA,A,1,11,06,,,,,,,,,,,4.75,4.65,1.00*18",
+            "$GNGSA,A,1,80,,,,,,,,,,,,4.75,4.65,1.00*16",
+            "$GPGSV,2,1,06,04,08,059,07,05,13,205,,06,64,015,24,11,62,288,20*79",
+            "$GPGSV,2,2,06,24,01,246,,25,13,319,*76",
+            "$GLGSV,3,1,09,66,22,046,,67,31,109,,68,07,155,,73,33,308,*60",
+            "$GLGSV,3,2,09,79,10,185,,80,46,232,26,81,20,060,,82,50,014,*64",
+            "$GLGSV,3,3,09,83,36,294,*5D",
+            "$GNGLL,,,,,020232.00,V,N*55",
+            "$GNTXT,01,01,01,More than 100 frame errors, UART RX was disabled*70"
+        };
+        for (String sentence : captured) {
+            assertTrue(I2CSupport.validateNMEALine(sentence + "\r\n").isPresent());
+        }
     }
 
     @Test

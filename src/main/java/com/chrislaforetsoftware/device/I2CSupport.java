@@ -27,31 +27,49 @@ public class I2CSupport {
     }
 
     private static int countOccurrencesIn(String line, char ch) {
-        return line.length() - line.replace("$", "").length();
+        return line.length() - line.replace(String.valueOf(ch), "").length();
     }
 
+    private static String stripLineEnding(String line) {
+        int end = line.length();
+        while (end > 0 && (line.charAt(end - 1) == '\r' || line.charAt(end - 1) == '\n')) {
+            end--;
+        }
+        return line.substring(0, end);
+    }
+
+    /**
+     * Validates an NMEA sentence and returns it without its line ending (CR and/or LF), or empty if it
+     * is not a well formed sentence with a correct checksum.
+     */
     public static Optional<String> validateNMEALine(String line) {
+        // the line ending is not part of the sentence (or its checksum)
+        final String sentence = stripLineEnding(line);
+
         // checks for I2C clock stretching bug in NMEA line
-        if (line.length() < 1 ||
-                !line.startsWith("$") ||
-                countOccurrencesIn(line, '$') != 1 ||
-                line.length() >= 84) {
+        if (sentence.length() < 1 ||
+                !sentence.startsWith("$") ||
+                countOccurrencesIn(sentence, '$') != 1 ||
+                sentence.length() >= 84) {
             return Optional.empty();
         }
 
-        for (char ch : line.toCharArray()) {
+        for (char ch : sentence.toCharArray()) {
             int value = (int)ch;
-            if (value != 0xd && (value < 32 || value > 122)) {
+            if (value < 32 || value > 122) {
                 return Optional.empty();
             }
         }
 
-        if (line.contains("txbuf")) {
+        if (sentence.contains("txbuf")) {
             return Optional.empty();
         }
 
         // split twice to get $ line and checksum
-        String[] parts = line.split("\\*", 2);
+        String[] parts = sentence.split("\\*", 2);
+        if (parts.length != 2 || !parts[1].matches("[0-9A-Fa-f]{2}")) {
+            return Optional.empty();
+        }
 
         int checkSum = 0;
         for (char ch : parts[0].substring(1).toCharArray()) {       // remove $ and checksum
@@ -61,7 +79,7 @@ public class I2CSupport {
         if (checkSum != Integer.parseInt(parts[1], 16)) {
             return Optional.empty();
         }
-        return Optional.of(line);
+        return Optional.of(sentence);
     }
 
     public static String[] extractGPSComponents(String line) {
