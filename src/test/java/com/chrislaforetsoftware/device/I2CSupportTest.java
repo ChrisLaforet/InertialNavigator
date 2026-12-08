@@ -47,6 +47,43 @@ class I2CSupportTest {
     }
 
     @Test
+    void givenTwoBytes_whenConvertingToUnsignedInt16_thenLittleEndianValue() {
+        assertEquals(0x1234, I2CSupport.toUnsignedInt16((byte)0x34, (byte)0x12));
+    }
+
+    @Test
+    void givenHighByteAbove0x7f_whenConvertingToUnsignedInt16_thenNotNegative() {
+        assertEquals(0x8000, I2CSupport.toUnsignedInt16((byte)0x00, (byte)0x80));
+        assertEquals(0xffff, I2CSupport.toUnsignedInt16((byte)0xff, (byte)0xff));
+    }
+
+    @Test
+    void givenTwoBytes_whenConvertingToSignedInt16_thenTwosComplementValue() {
+        assertEquals(-1, I2CSupport.toSignedInt16((byte)0xff, (byte)0xff));
+        assertEquals(-32768, I2CSupport.toSignedInt16((byte)0x00, (byte)0x80));
+        assertEquals(32767, I2CSupport.toSignedInt16((byte)0xff, (byte)0x7f));
+        assertEquals(0, I2CSupport.toSignedInt16((byte)0x00, (byte)0x00));
+    }
+
+    @Test
+    void givenFourBytes_whenConvertingToUnsignedInt32_thenLittleEndianValue() {
+        assertEquals(0x12345678L, I2CSupport.toUnsignedInt32((byte)0x78, (byte)0x56, (byte)0x34, (byte)0x12));
+    }
+
+    @Test
+    void givenTopBitSet_whenConvertingToUnsignedInt32_thenNotNegative() {
+        assertEquals(2147483648L, I2CSupport.toUnsignedInt32((byte)0x00, (byte)0x00, (byte)0x00, (byte)0x80));
+        assertEquals(4294967295L, I2CSupport.toUnsignedInt32((byte)0xff, (byte)0xff, (byte)0xff, (byte)0xff));
+    }
+
+    @Test
+    void givenFourBytes_whenConvertingToSignedInt32_thenTwosComplementValue() {
+        assertEquals(-1L, I2CSupport.toSignedInt32((byte)0xff, (byte)0xff, (byte)0xff, (byte)0xff));
+        assertEquals(-2147483648L, I2CSupport.toSignedInt32((byte)0x00, (byte)0x00, (byte)0x00, (byte)0x80));
+        assertEquals(2147483647L, I2CSupport.toSignedInt32((byte)0xff, (byte)0xff, (byte)0xff, (byte)0x7f));
+    }
+
+    @Test
     void givenGPSString_whenExtractingComponents_thenReturnsComponents() {
         final String [] components = I2CSupport.extractGPSComponents("$GNVTG,,T,,M,0.252,N,0.466,K,A*3C");
         assertEquals(10, components.length);

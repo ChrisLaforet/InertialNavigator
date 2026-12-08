@@ -8,6 +8,24 @@ public class I2CSupport {
         // maintains this class as a static class
     }
 
+    // Byte assembly.  Java bytes are signed, so every byte is masked with 0xff before shifting.
+
+    public static int toUnsignedInt16(byte lsb, byte msb) {
+        return ((msb & 0xff) << 8) | (lsb & 0xff);
+    }
+
+    public static int toSignedInt16(byte lsb, byte msb) {
+        return (short)toUnsignedInt16(lsb, msb);
+    }
+
+    public static long toUnsignedInt32(byte b0, byte b1, byte b2, byte b3) {
+        return ((long)(b3 & 0xff) << 24) | ((long)(b2 & 0xff) << 16) | ((long)(b1 & 0xff) << 8) | (long)(b0 & 0xff);
+    }
+
+    public static long toSignedInt32(byte b0, byte b1, byte b2, byte b3) {
+        return (int)toUnsignedInt32(b0, b1, b2, b3);
+    }
+
     private static int countOccurrencesIn(String line, char ch) {
         return line.length() - line.replace("$", "").length();
     }

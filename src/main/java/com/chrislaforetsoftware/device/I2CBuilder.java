@@ -5,12 +5,22 @@ import com.diozero.api.I2CDevice;
 public abstract class I2CBuilder {
 
     private I2CDevice device;
+    private I2CBus bus;
     private int address;
 
     public I2CBuilder(int busNumber, int address) {
         this.address = address;
         I2CDevice.Builder builder = I2CDevice.builder(address).setController(busNumber);
         device = builder.build();
+        bus = new DiozeroI2CBus(device);
+    }
+
+    /**
+     * Used by unit tests (and any future simulated hardware) to supply a bus without a real device.
+     */
+    protected I2CBuilder(I2CBus bus, int address) {
+        this.address = address;
+        this.bus = bus;
     }
 
     public abstract String getDeviceName();
@@ -18,8 +28,15 @@ public abstract class I2CBuilder {
     public String getDetails() {
         final StringBuffer sb = new StringBuffer();
         sb.append("Device type=")
-            .append(getDeviceName() + "\r\n")
-            .append("AddressSize = ")
+            .append(getDeviceName() + "\r\n");
+        if (device == null) {
+            sb.append("Address = ")
+                .append(address)
+                .append(" (0x" + Integer.toHexString(address) + ")\r\n")
+                .append("Controller = simulated bus\r\n");
+            return sb.toString();
+        }
+        sb.append("AddressSize = ")
             .append(device.getAddressSize() + "\r\n")
             .append("Address = ")
             .append(device.getAddress())
@@ -40,46 +57,57 @@ public abstract class I2CBuilder {
     }
 
     public byte readByteFrom(int register) {
-        return device.readByteData(register);
+        return bus.readByteData(register);
     }
 
     public void writeByteTo(byte value, int register) {
-        device.writeByteData(value, register);
+        bus.writeByteData(value, register);
     }
 
     public void writeBytesTo(byte[] values, int length, int register) {
         for (int offset = 0; offset < length; offset++) {
-            device.writeByteData(values[offset], register);
+            bus.writeByteData(values[offset], register);
         }
     }
 
+    /**
+     * Reads length consecutive registers starting at register.
+     */
+    public byte[] readBytesFrom(int register, int length) {
+        final byte[] values = new byte[length];
+        for (int offset = 0; offset < length; offset++) {
+            values[offset] = readByteFrom(register + offset);
+        }
+        return values;
+    }
+
+    // Little endian: the low byte is at register, the high byte at register + 1
+
     public int readUnsignedInt16From(int register) {
-        byte lsb = readByteFrom(register);
-        byte msb = readByteFrom(register + 0x1);
-        return (msb << 0x8) | (lsb & 0xff);
+        final byte lsb = readByteFrom(register);
+        final byte msb = readByteFrom(register + 0x1);
+        return I2CSupport.toUnsignedInt16(lsb, msb);
     }
 
     public int readSignedInt16From(int register) {
-        int value = readUnsignedInt16From(register);
-        if (value > 0x7fff) {
-            return value - 0xffff;
-        }
-        return value;
+        final byte lsb = readByteFrom(register);
+        final byte msb = readByteFrom(register + 0x1);
+        return I2CSupport.toSignedInt16(lsb, msb);
     }
 
     public long readUnsignedInt32From(int register) {
-        byte b0 = readByteFrom(register);       // lsb
-        byte b1 = readByteFrom(register + 0x1);
-        byte b2 = readByteFrom(register + 0x3);
-        byte b3 = readByteFrom(register + 0x3);     // msb
-        return ((b3 & 0xff) << 0x18) |  ((b2 & 0xff) << 0x10) |  ((b1 & 0xff) << 0x8) | (b0 & 0xff);
+        final byte b0 = readByteFrom(register);       // lsb
+        final byte b1 = readByteFrom(register + 0x1);
+        final byte b2 = readByteFrom(register + 0x2);
+        final byte b3 = readByteFrom(register + 0x3);     // msb
+        return I2CSupport.toUnsignedInt32(b0, b1, b2, b3);
     }
 
     public long readSignedInt32From(int register) {
-        long value = readUnsignedInt32From(register);
-        if (value > 0x7fffffffffffL) {
-            return value - 0xffffffffffffffffL;
-        }
-        return value;
+        final byte b0 = readByteFrom(register);       // lsb
+        final byte b1 = readByteFrom(register + 0x1);
+        final byte b2 = readByteFrom(register + 0x2);
+        final byte b3 = readByteFrom(register + 0x3);     // msb
+        return I2CSupport.toSignedInt32(b0, b1, b2, b3);
     }
 }
