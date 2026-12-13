@@ -63,10 +63,10 @@ public class InertialNavigator {
         System.out.println("\r\n");
 
         final MagnetometerController magnetometerController = new MagnetometerController(magnetometer);
+        System.out.println("Magnetometer present: " + magnetometerController.isPresent());
+        magnetometer.sleepFor(300);        // the first reading at 5 Hz takes up to 200 ms, so status and temperature wait for it too
         System.out.println("Magnetometer status: " + magnetometerController.getStatus());
         System.out.println("Magnetometer temp (raw, 8 per degree C): " + magnetometerController.getTemperature());
-        System.out.println("Magnetometer present: " + magnetometerController.isPresent());
-        magnetometer.sleepFor(300);        // the first reading at 5 Hz takes up to 200 ms
         final Vector3 field = magnetometerController.readFieldGauss();
         System.out.println("Magnetometer field (gauss, uncalibrated): " + field + " magnitude=" + field.norm());
         if (Files.exists(MAGNETOMETER_CALIBRATION_FILE)) {
