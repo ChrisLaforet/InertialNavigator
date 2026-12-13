@@ -10,6 +10,7 @@ import com.chrislaforetsoftware.control.GpsController;
 import com.chrislaforetsoftware.control.MagnetometerController;
 import com.chrislaforetsoftware.device.Gps;
 import com.chrislaforetsoftware.device.GyroAccelerometer;
+import com.chrislaforetsoftware.device.I2CBuilder;
 import com.chrislaforetsoftware.device.ImuSample;
 import com.chrislaforetsoftware.device.Magnetometer;
 import com.chrislaforetsoftware.device.PressureSensor;
@@ -208,6 +209,7 @@ public class InertialNavigator {
         final List<ImuSample> samples = collectSamples(controller, IMU_READOUT_MILLISECONDS);
         if (samples.isEmpty()) {
             System.out.println("IMU: no readings came back.");
+            diagnoseImu(controller);
             return;
         }
 
@@ -233,6 +235,41 @@ public class InertialNavigator {
             System.out.println("Could not read an IMU calibration file: " + e.getMessage());
         }
         System.out.println("IMU board still: " + stillness.isStill());
+    }
+
+    /**
+     * Prints what the IMU registers hold, which status flags show up, and the error (if any) from a direct read, so
+     * that a silent failure to produce readings can be told apart: not switched on, not reporting data, or bus errors.
+     */
+    private static void diagnoseImu(AccelerometerController controller) {
+        final I2CBuilder device = controller.getI2CBuilder();
+        System.out.println("IMU diagnostics (when working: CTRL1_XL=0x48, CTRL2_G=0x44, CTRL3_C=0x44, STATUS includes 0x03):");
+        System.out.println("  CTRL1_XL (accelerometer) = " + describeRegister(device, GyroAccelerometer.LSM6DSL_CTRL1_XL));
+        System.out.println("  CTRL2_G (gyroscope)      = " + describeRegister(device, GyroAccelerometer.LSM6DSL_CTRL2_G));
+        System.out.println("  CTRL3_C                  = " + describeRegister(device, GyroAccelerometer.LSM6DSL_CTRL3_C));
+
+        final java.util.Set<String> statuses = new java.util.TreeSet<>();
+        for (int poll = 0; poll < 50; poll++) {
+            statuses.add(describeRegister(device, GyroAccelerometer.LSM6DSL_STATUS_REG));
+            device.sleepFor(5);
+        }
+        System.out.println("  STATUS values seen in 250 ms: " + statuses);
+
+        try {
+            final ImuSample sample = controller.readSample();
+            System.out.println("  A direct read worked: acceleration " + sample.getAcceleration()
+                    + " g, angular rate " + sample.getAngularRate() + " deg/s");
+        } catch (RuntimeException e) {
+            System.out.println("  A direct read failed: " + e);
+        }
+    }
+
+    private static String describeRegister(I2CBuilder device, int register) {
+        try {
+            return String.format("0x%02x", device.readByteFrom(register) & 0xff);
+        } catch (RuntimeException e) {
+            return "error (" + e.getMessage() + ")";
+        }
     }
 
     /**
