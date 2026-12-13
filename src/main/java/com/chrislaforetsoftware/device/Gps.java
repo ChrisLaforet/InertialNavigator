@@ -2,10 +2,10 @@ package com.chrislaforetsoftware.device;
 
 import com.chrislaforetsoftware.device.ublox.Checksum;
 
-public class Gps extends I2CBuilder {
+public class Gps extends I2CBuilder implements GpsPort {
 
     public static final int DDC_NUMBER_BYTES_AVAILABLE_MSB = 0xfd;
-    public static final int DDC_NUMBER_BYTES_AVAILABLE_LSV = 0xfe;
+    public static final int DDC_NUMBER_BYTES_AVAILABLE_LSB = 0xfe;
     public static final int DDC_DATASTREAM = 0xff;
 
     public static final int DDC_WRITE_ADDRESS = 0xff;
@@ -23,7 +23,37 @@ public class Gps extends I2CBuilder {
 
     public Gps(int busNumber, int address) {
         super(busNumber, address);
-        configure();
+        // configure() is not called here: the receiver already streams NMEA over DDC, and the reply to the
+        // port poll would arrive mixed into that stream.  Call it explicitly when the port needs changing.
+    }
+
+    /**
+     * The count is big endian: 0xfd holds the high byte and 0xfe the low byte.
+     */
+    @Override
+    public int readBytesAvailable() {
+        final byte msb = readByteFrom(DDC_NUMBER_BYTES_AVAILABLE_MSB);
+        final byte lsb = readByteFrom(DDC_NUMBER_BYTES_AVAILABLE_LSB);
+        return I2CSupport.toUnsignedInt16(lsb, msb);
+    }
+
+    /**
+     * Every read of the data stream register returns the next byte the receiver has to send.
+     */
+    @Override
+    public byte[] readStream(int count) {
+        final byte[] values = new byte[count];
+        for (int offset = 0; offset < count; offset++) {
+            values[offset] = readByteFrom(DDC_DATASTREAM);
+        }
+        return values;
+    }
+
+    /**
+     * Used by unit tests to supply a simulated bus.
+     */
+    protected Gps(I2CBus bus, int address) {
+        super(bus, address);
     }
 
     public String getDeviceName() {

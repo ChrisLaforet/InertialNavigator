@@ -1,16 +1,21 @@
 package com.chrislaforetsoftware.control;
 
 import com.chrislaforetsoftware.device.Gps;
+import com.chrislaforetsoftware.device.GpsPort;
 import com.chrislaforetsoftware.device.I2CBuilder;
 import com.chrislaforetsoftware.device.I2CSupport;
+import com.chrislaforetsoftware.device.nmea.GgaSentence;
+import com.chrislaforetsoftware.device.nmea.NmeaLineAssembler;
+import com.chrislaforetsoftware.device.nmea.NmeaParser;
+import com.chrislaforetsoftware.device.nmea.RmcSentence;
 
-import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 
 // Read about DDC in https://ozzmaker.com/wp-content/uploads/2019/09/u-blox8-M8_ReceiverDescrProtSpec_UBX-13003221_Public.pdf
-//
 //
 //$GPVTG	Vector track and Speed over the Ground
 //$GPGGA	GGA - essential fix data which provide 3D location and accuracy data.
@@ -19,63 +24,77 @@ import java.util.Optional;
 //$GPGSV	Detailed satelite data
 //$GPRMC	RMC - The recommended minimum
 //
-//# GUIDE
-//        # http://ava.upuaut.net/?p=768
-//
-//        GPSDAT = {
-//        'strType': None,
-//        'fixTime': None,
-//        'lat': None,
-//        'latDir': None,
-//        'lon': None,
-//        'lonDir': None,
-//        'fixQual': None,
-//        'numSat': None,
-//        'horDil': None,
-//        'alt': None,
-//        'altUnit': None,
-//        'galt': None,
-//        'galtUnit': None,
-//        'DPGS_updt': None,
-//        'DPGS_ID': None
-//        }
+// The receiver fills a buffer with NMEA text.  Each poll reads how many bytes are waiting, reads that many
+// (in pieces of at most MAXIMUM_READ_BYTES), and feeds them to an assembler that returns whole lines.  Lines
+// with a bad checksum (the I2C clock stretching bug) are dropped.  An I/O error just skips that poll.
 
 public class GpsController implements IController {
 
+    public static final int MAXIMUM_READ_BYTES = 255;
+    public static final int MAXIMUM_READS_PER_POLL = 8;
+
     private Gps gps;
+    private GpsPort gpsPort;
+    private NmeaLineAssembler assembler = new NmeaLineAssembler();
+    private Deque<String> pendingLines = new ArrayDeque<>();
+    private Optional<RmcSentence> latestRmc = Optional.empty();
+    private Optional<GgaSentence> latestGga = Optional.empty();
+    private int errorCount = 0;
+    private int rejectedLineCount = 0;
 
     public GpsController(Gps gps) {
         this.gps = gps;
+        this.gpsPort = gps;
+    }
+
+    public GpsController(GpsPort gpsPort) {
+        this.gpsPort = gpsPort;
     }
 
     public I2CBuilder getI2CBuilder() {
         return gps;
     }
 
-    public Optional<String> readLine() {
+    /**
+     * Reads whatever the receiver has waiting and returns the valid NMEA sentences found (without line endings).
+     * Also remembers the latest RMC and GGA sentences.  Returns an empty list when nothing is waiting or the
+     * read failed.
+     */
+    public List<String> poll() {
+        final List<String> validLines = new ArrayList<>();
         try {
-            final StringBuilder sb = new StringBuilder();
-
-            int bytesAvailable = gps.readUnsignedInt16From(Gps.DDC_NUMBER_BYTES_AVAILABLE_MSB);
-System.err.println("GPS Available = " + bytesAvailable);
-            while (true) {
-                byte value = gps.readByteFrom(Gps.DDC_DATASTREAM);
- System.err.println("GPS READ=" + ((int)value & 0xff) + " (" + (char)(value & 0xff) + ")");
- // i2cget -y 1 0x42 0xff
-                if (value == '\n') {
+            for (int reads = 0; reads < MAXIMUM_READS_PER_POLL; reads++) {
+                final int available = gpsPort.readBytesAvailable();
+                if (available <= 0) {
                     break;
-                } else if (value == Gps.NOTHING_TO_READ) {
-                    return Optional.empty();
-                } else {
-                    sb.append((char)value);
+                }
+                final byte[] bytes = gpsPort.readStream(Math.min(available, MAXIMUM_READ_BYTES));
+                for (String line : assembler.add(bytes)) {
+                    final Optional<String> validated = I2CSupport.validateNMEALine(line);
+                    if (validated.isPresent()) {
+                        validLines.add(validated.get());
+                        remember(validated.get());
+                    } else {
+                        rejectedLineCount++;
+                    }
                 }
             }
-            return I2CSupport.validateNMEALine(sb.toString());
-        } catch (Exception e) {
-            // what to do on error?
+        } catch (RuntimeException e) {
+            // a failed read can leave half a sentence behind; start the next one cleanly
+            errorCount++;
+            assembler.reset();
         }
+        return validLines;
+    }
 
-        return Optional.empty();
+    /**
+     * Returns the next valid sentence, polling the receiver if none is waiting.
+     */
+    public Optional<String> readLine() {
+        if (pendingLines.isEmpty()) {
+            pendingLines.addAll(poll());
+        }
+        return Optional.ofNullable(pendingLines.pollFirst());
     }
 
     public String[] readComponents() {
@@ -84,5 +103,40 @@ System.err.println("GPS Available = " + bytesAvailable);
             return I2CSupport.extractGPSComponents(line.get());
         }
         return new String[0];
+    }
+
+    public Optional<RmcSentence> getLatestRmc() {
+        return latestRmc;
+    }
+
+    public Optional<GgaSentence> getLatestGga() {
+        return latestGga;
+    }
+
+    /** True when the latest GGA sentence reports a fix. */
+    public boolean hasFix() {
+        return latestGga.isPresent() && latestGga.get().hasFix();
+    }
+
+    /** The number of polls that failed with an I/O error. */
+    public int getErrorCount() {
+        return errorCount;
+    }
+
+    /** The number of lines dropped for a bad checksum or format. */
+    public int getRejectedLineCount() {
+        return rejectedLineCount;
+    }
+
+    private void remember(String sentence) {
+        final Optional<RmcSentence> rmc = NmeaParser.parseRmc(sentence);
+        if (rmc.isPresent()) {
+            latestRmc = rmc;
+            return;
+        }
+        final Optional<GgaSentence> gga = NmeaParser.parseGga(sentence);
+        if (gga.isPresent()) {
+            latestGga = gga;
+        }
     }
 }

@@ -7,6 +7,8 @@ import com.chrislaforetsoftware.device.Gps;
 import com.chrislaforetsoftware.device.GyroAccelerometer;
 import com.chrislaforetsoftware.device.Magnetometer;
 import com.chrislaforetsoftware.device.PressureSensor;
+import com.chrislaforetsoftware.device.nmea.GgaSentence;
+import com.chrislaforetsoftware.device.nmea.RmcSentence;
 
 import java.util.Optional;
 
@@ -16,6 +18,9 @@ public class InertialNavigator {
     public static final int MAGNETOMETER_ADDRESS = 0x1c;
     public static final int PRESSURE_SENSOR_ADDRESS = 0x77;
     public static final int GPS_ADDRESS = 0x42;     // not showing on bus yet
+
+    public static final int GPS_POLL_COUNT = 150;
+    public static final long GPS_POLL_INTERVAL_MILLISECONDS = 200;
 
     public static final int BUS_CONTROLLER_ZERO = 0;
     public static final int BUS_CONTROLLER_ONE = 1;
@@ -44,11 +49,29 @@ public class InertialNavigator {
         System.out.println("Magnetometer temp: " + magnetometerController.getTemperature());
 
         final GpsController gpsController = new GpsController(gps);
-        for (int count = 0; count < 24; count++) {
-            final Optional<String> gpsString = gpsController.readLine();
-            if (gpsString.isPresent()) {
-                System.out.println("GPS data: " + gpsString.get());
+        Optional<RmcSentence> lastRmc = Optional.empty();
+        Optional<GgaSentence> lastGga = Optional.empty();
+        for (int count = 0; count < GPS_POLL_COUNT; count++) {
+            gpsController.poll();
+
+            // the controller replaces its latest sentence on every new one, so a changed object is a new sentence
+            if (gpsController.getLatestRmc().isPresent() && gpsController.getLatestRmc().get() != lastRmc.orElse(null)) {
+                lastRmc = gpsController.getLatestRmc();
+                final RmcSentence rmc = lastRmc.get();
+                System.out.println("GPS RMC valid=" + rmc.isValid() + " time=" + rmc.getTime().orElse(null)
+                        + " lat=" + rmc.getLatitude() + " lon=" + rmc.getLongitude()
+                        + " speed(m/s)=" + rmc.getSpeedMetersPerSecond() + " course=" + rmc.getCourseDegrees());
             }
+            if (gpsController.getLatestGga().isPresent() && gpsController.getLatestGga().get() != lastGga.orElse(null)) {
+                lastGga = gpsController.getLatestGga();
+                final GgaSentence gga = lastGga.get();
+                System.out.println("GPS GGA fix=" + gga.getFixQuality() + " satellites=" + gga.getSatellitesUsed()
+                        + " hdop=" + gga.getHorizontalDilution() + " altitude(m)=" + gga.getAltitudeMeters());
+            }
+            gps.sleepFor(GPS_POLL_INTERVAL_MILLISECONDS);
         }
+        System.out.println("GPS has fix: " + gpsController.hasFix()
+                + " (I/O errors=" + gpsController.getErrorCount()
+                + ", rejected lines=" + gpsController.getRejectedLineCount() + ")");
     }
 }
