@@ -8,6 +8,7 @@ import com.chrislaforetsoftware.calibration.StillnessDetector;
 import com.chrislaforetsoftware.control.AccelerometerController;
 import com.chrislaforetsoftware.control.GpsController;
 import com.chrislaforetsoftware.control.MagnetometerController;
+import com.chrislaforetsoftware.control.PressureSensorController;
 import com.chrislaforetsoftware.device.Gps;
 import com.chrislaforetsoftware.device.GyroAccelerometer;
 import com.chrislaforetsoftware.device.I2CBuilder;
@@ -16,6 +17,7 @@ import com.chrislaforetsoftware.device.Magnetometer;
 import com.chrislaforetsoftware.device.PressureSensor;
 import com.chrislaforetsoftware.device.nmea.GgaSentence;
 import com.chrislaforetsoftware.device.nmea.RmcSentence;
+import com.chrislaforetsoftware.math.Barometry;
 import com.chrislaforetsoftware.math.Vector3;
 
 import java.io.BufferedReader;
@@ -35,6 +37,7 @@ public class InertialNavigator {
     public static final int GYRO_ACCELEROMETER_ADDRESS = 0x6a;
     public static final int MAGNETOMETER_ADDRESS = 0x1c;
     public static final int PRESSURE_SENSOR_ADDRESS = 0x77;
+    private static final int PRESSURE_FIRST_READING_MILLISECONDS = 200;
     public static final int GPS_ADDRESS = 0x42;
 
     public static final int GPS_POLL_COUNT = 150;
@@ -102,6 +105,7 @@ public class InertialNavigator {
         }
 
         showImu(new AccelerometerController(accelerometer));
+        showPressure(new PressureSensorController(pressureSensor));
 
         final GpsController gpsController = new GpsController(gps);
         Optional<RmcSentence> lastRmc = Optional.empty();
@@ -198,6 +202,24 @@ public class InertialNavigator {
         } catch (IOException e) {
             System.out.println("Could not save the calibration: " + e.getMessage());
         }
+    }
+
+    /**
+     * Prints the barometer's temperature and pressure, and the height that pressure works out to when measured
+     * from standard sea level (the weather moves this by tens of meters, so only changes in it mean anything).
+     */
+    private static void showPressure(PressureSensorController controller) {
+        System.out.println("Barometer present: " + controller.isPresent());
+        if (!controller.isPresent()) {
+            return;
+        }
+        controller.getI2CBuilder().sleepFor(PRESSURE_FIRST_READING_MILLISECONDS);
+        System.out.println("Barometer errors: " + controller.hasError() + ", data ready: " + controller.isDataReady());
+        final double pascals = controller.readPressurePascals();
+        System.out.println("Barometer temperature (C): " + controller.readTemperatureCelsius());
+        System.out.println("Barometer pressure (hPa): " + pascals / 100.0);
+        System.out.println("Barometer height above standard sea level (m): "
+                + Barometry.altitudeMeters(pascals, Barometry.STANDARD_SEA_LEVEL_PASCALS));
     }
 
     /**

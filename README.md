@@ -72,16 +72,23 @@ It prints, in order:
 1. The details of each device (address, bus).
 2. The magnetometer: `present` (should be `true`), `status`, raw `temp`, and the magnetic `field` in gauss with its magnitude.  If `magnetometer-calibration.properties` exists, the calibrated field is printed as well.
 3. The gyroscope and accelerometer: `IMU present` (should be `true`), the number of readings in one second, the last acceleration in g and angular rate in degrees per second (calibrated too if the calibration files exist), and `IMU board still`.
-4. About 30 seconds of GPS, one line for each new RMC and GGA sentence:
+4. The barometer: `Barometer present` (should be `true`), `errors` (should be `false`), the temperature in degrees C, the pressure in hPa and the height above standard sea level.
+5. About 30 seconds of GPS, one line for each new RMC and GGA sentence:
    * `GPS RMC valid=... lat=... lon=... speed(m/s)=... course=...`
    * `GPS GGA fix=... satellites=... hdop=... good=... altitude(m)=...`
-5. A summary line, for example `GPS summary: good fix 40% of 38 GGA sentences, best HDOP=2.02, lines accepted=... rejected=... (x%), I/O errors=...`
+6. A summary line, for example `GPS summary: good fix 40% of 38 GGA sentences, best HDOP=2.02, lines accepted=... rejected=... (x%), I/O errors=...`
 
 How to read the IMU output:
 
 * Resting flat, the acceleration magnitude should be close to 1 g, with nearly all of it on one axis.  Without the calibration it can be off by a few percent (the datasheet allows a zero-g offset of up to 40 mg).
 * The angular rate at rest should be near zero.  Readings of a degree or two per second are normal for an uncalibrated gyro (the datasheet allows up to 3 deg/s); `calibrate-imu` removes that.
 * `IMU board still: true` means the last second looked like a board standing still (no shaking, no turning, only gravity).  That is the test later used for zero-velocity updates.
+
+How to read the barometer output:
+
+* Pressure at sea level is about 1013 hPa and falls about 1 hPa for every 8.4 m of height.  A reading between about 950 and 1050 hPa is plausible; the weather moves it by up to 30 hPa, so the "height above standard sea level" line will not match your real altitude.  Only changes in it mean anything (carry the board up a flight of stairs and it should rise a few meters).
+* The temperature is the chip's own, and sits a few degrees above the room because the Pi next to it is warm.
+* `Barometer errors: true` means the chip reported a fatal, command or configuration error.
 
 How to read the GPS output:
 
@@ -154,6 +161,16 @@ gyro-calibration.properties
 accelerometer-calibration.properties
 ```
 
+# Checking a chip from the shell
+
+If a sensor prints "no readings" or all zeros, look at what the program configured, with `i2cget` (the bus is 1; add `-f` if it says the device is busy).  For the IMU (0x6a), run this after a normal run (the chip keeps its settings until power is removed):
+
+```
+for r in 0x0f 0x10 0x11 0x12; do printf "%s=" $r; i2cget -y 1 0x6a $r; done
+```
+
+Expected: `0x0f=0x6a`, `0x10=0x48`, `0x11=0x44`, `0x12=0x44`.  Power-on defaults (`0x00 0x00 0x04`) mean the configuration writes never reached the chip.  The BMP388 (0x77): `0x00` reads `0x50`, and `0x1b` reads `0x33` once it is measuring.  Settings are lost when the board loses power, so they are written again on every run.
+
 # Code layout
 
 | Package | What it holds |
@@ -164,9 +181,9 @@ accelerometer-calibration.properties
 | `device.ublox` | u-blox message checksum |
 | `control` | one controller per chip (behavior built on the device classes) |
 | `calibration` | magnetometer, gyroscope and accelerometer calibrations, and the stillness detector |
-| `math` | `Vector3` |
+| `math` | `Vector3`, `Barometry` (pressure to height) |
 
-`control.AccelerometerController` drives both the gyroscope and the accelerometer, since they are one chip (the LSM6DSL).
+`device.PressureCoefficients` holds the BMP388 factory calibration and the compensation formulas from its datasheet.  `control.AccelerometerController` drives both the gyroscope and the accelerometer, since they are one chip (the LSM6DSL).
 
 Unit tests mirror the packages under `src/test`.  `FakeI2CBus` and `FakeGpsPort` stand in for hardware.
 
@@ -177,9 +194,9 @@ Unit tests mirror the packages under `src/test`.  `FakeI2CBus` and `FakeGpsPort`
 | Build and tests | working |
 | I2C byte helpers and bus abstraction | done |
 | GPS over I2C: read, assemble, parse RMC and GGA, quality gate | done, verified on the board |
-| Magnetometer: read, scale to gauss, calibrate | done, field read verified on the board; calibration awaiting a run |
-| Gyroscope and accelerometer (LSM6DSL): read in g and deg/s, gyro bias and six-position accelerometer calibration, stillness detector | done, awaiting a first run on the board |
-| Barometer (BMP388) | not started: calibration data is read but not used |
+| Magnetometer: read, scale to gauss, calibrate | done, verified on the board |
+| Gyroscope and accelerometer (LSM6DSL): read in g and deg/s, gyro bias and six-position accelerometer calibration, stillness detector | done, verified on the board |
+| Barometer (BMP388): reset, configure, compensate to degrees C and pascals, pressure to height | done, awaiting a first run on the board |
 | Navigation core (attitude, integration, zero-velocity updates) | not started |
 | Logging, replay and GPS-aided correction | not started |
 

@@ -29,12 +29,23 @@ public class PressureSensor extends I2CBuilder {
     public static final int BMP388_REG_VAL_TEMP_EN = 0x02;
     public static final int BMP388_REG_VAL_NORMAL_MODE = 0x30;
 
+    // OSR (0x1C): bits 2:0 pressure oversampling, bits 5:3 temperature oversampling (0 = x1, 1 = x2, 2 = x4, 3 = x8 ...)
+    public static final int BMP388_REG_ADD_OSR = 0x1C;
+    // ODR (0x1D): output data rate selection, 0x00 = 200 Hz, each step halves it (0x02 = 50 Hz)
+    public static final int BMP388_REG_ADD_ODR = 0x1D;
+    // CONFIG (0x1F): bits 3:1 IIR filter coefficient (0 = off, 1 = 1, 2 = 3, 3 = 7 ...)
+    public static final int BMP388_REG_ADD_CONFIG = 0x1F;
+
     public static final int BMP388_REG_ADD_PRESS_XLSB = 0x04;
     public static final int BMP388_REG_ADD_PRESS_LSB = 0x05;
     public static final int BMP388_REG_ADD_PRESS_MSB = 0x06;
     public static final int BMP388_REG_ADD_TEMP_XLSB = 0x07;
     public static final int BMP388_REG_ADD_TEMP_LSB = 0x08;
     public static final int BMP388_REG_ADD_TEMP_MSB = 0x09;
+
+    // The factory calibration block: 21 bytes from T1 (0x31) to P11 (0x45)
+    public static final int BMP388_REG_ADD_CALIBRATION_START = 0x31;
+    public static final int BMP388_CALIBRATION_LENGTH = 21;
 
     public static final int BMP388_REG_ADD_T1_LSB = 0x31;
     public static final int BMP388_REG_ADD_T1_MSB = 0x32;
@@ -58,66 +69,19 @@ public class PressureSensor extends I2CBuilder {
     public static final int BMP388_REG_ADD_P10 = 0x44;
     public static final int BMP388_REG_ADD_P11 = 0x45;
 
-    private boolean isBMP388 = false;
-
     public PressureSensor(int busNumber, int address) {
         super(busNumber, address);
-        calibrate();
+    }
+
+    /**
+     * Used by unit tests to supply a simulated bus.
+     */
+    protected PressureSensor(I2CBus bus, int address) {
+        super(bus, address);
     }
 
     @Override
     public String getDeviceName() {
         return "PressureSensor";
-    }
-
-    public void calibrate() {
-        if (readByteFrom(BMP388_REG_ADD_WIA) == BMP388_REG_VAL_WIA) {
-            isBMP388 = true;
-
-            //System.out.println("Pressure sensor is BMP388!");
-
-            if ((readByteFrom(BMP388_REG_ADD_STATUS) & BMP388_REG_VAL_CMD_RDY) != 0) {
-                writeByteTo((byte) BMP388_REG_VAL_SOFT_RESET, BMP388_REG_ADD_CMD);
-            }
-            sleepFor(10);
-        } else {
-            //System.out.println("Pressure sensor NULL!");
-
-            writeByteTo((byte)(BMP388_REG_VAL_PRESS_EN | BMP388_REG_VAL_TEMP_EN | BMP388_REG_VAL_NORMAL_MODE), BMP388_REG_ADD_PWR_CTRL);
-        }
-
-        loadCalibration();
-    }
-
-    public void loadCalibration() {
-        var t1 = readUnsignedInt16From(BMP388_REG_ADD_T1_LSB);
-        var t2 = readUnsignedInt16From(BMP388_REG_ADD_T2_LSB);
-        var t3 = readByteFrom(BMP388_REG_ADD_T3);
-        var p1 = readSignedInt16From(BMP388_REG_ADD_P1_LSB);
-        var p2 = readSignedInt16From(BMP388_REG_ADD_P2_LSB);
-        var p3 = readByteFrom(BMP388_REG_ADD_P3);
-        var p4 = readByteFrom(BMP388_REG_ADD_P4);
-        var p5 = readUnsignedInt16From(BMP388_REG_ADD_P5_LSB);
-        var p6 = readUnsignedInt16From(BMP388_REG_ADD_P6_LSB);
-        var p7 = readByteFrom(BMP388_REG_ADD_P7);
-        var p8 = readByteFrom(BMP388_REG_ADD_P8);
-        var p9 = readSignedInt16From(BMP388_REG_ADD_P9_LSB);
-        var p10 = readByteFrom(BMP388_REG_ADD_P10);
-        var p11 = readByteFrom(BMP388_REG_ADD_P11);
-
-//        System.out.println(t1);
-//        System.out.println(t2);
-//        System.out.println(t3);
-//        System.out.println(p1);
-//        System.out.println(p2);
-//        System.out.println(p3);
-//        System.out.println(p4);
-//        System.out.println(p5);
-//        System.out.println(p6);
-//        System.out.println(p7);
-//        System.out.println(p8);
-//        System.out.println(p9);
-//        System.out.println(p10);
-//        System.out.println(p11);
     }
 }
