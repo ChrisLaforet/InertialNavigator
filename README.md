@@ -71,10 +71,17 @@ It prints, in order:
 
 1. The details of each device (address, bus).
 2. The magnetometer: `present` (should be `true`), `status`, raw `temp`, and the magnetic `field` in gauss with its magnitude.  If `magnetometer-calibration.properties` exists, the calibrated field is printed as well.
-3. About 30 seconds of GPS, one line for each new RMC and GGA sentence:
+3. The gyroscope and accelerometer: `IMU present` (should be `true`), the number of readings in one second, the last acceleration in g and angular rate in degrees per second (calibrated too if the calibration files exist), and `IMU board still`.
+4. About 30 seconds of GPS, one line for each new RMC and GGA sentence:
    * `GPS RMC valid=... lat=... lon=... speed(m/s)=... course=...`
    * `GPS GGA fix=... satellites=... hdop=... good=... altitude(m)=...`
-4. A summary line, for example `GPS summary: good fix 40% of 38 GGA sentences, best HDOP=2.02, lines accepted=... rejected=... (x%), I/O errors=...`
+5. A summary line, for example `GPS summary: good fix 40% of 38 GGA sentences, best HDOP=2.02, lines accepted=... rejected=... (x%), I/O errors=...`
+
+How to read the IMU output:
+
+* Resting flat, the acceleration magnitude should be close to 1 g, with nearly all of it on one axis.  Without the calibration it can be off by a few percent (the datasheet allows a zero-g offset of up to 40 mg).
+* The angular rate at rest should be near zero.  Readings of a degree or two per second are normal for an uncalibrated gyro (the datasheet allows up to 3 deg/s); `calibrate-imu` removes that.
+* `IMU board still: true` means the last second looked like a board standing still (no shaking, no turning, only gravity).  That is the test later used for zero-velocity updates.
 
 How to read the GPS output:
 
@@ -100,6 +107,36 @@ java -jar target/InertialNavigator-0.1.jar calibrate-mag
 
 If it says "Not enough variation to calibrate", at least one axis was not turned far enough: repeat with more flipping.  Calibrate again whenever the board or what is mounted near it changes.
 
+## Calibrating the gyroscope and accelerometer
+
+```
+java -jar target/InertialNavigator-0.1.jar calibrate-imu
+```
+
+This needs a keyboard: run it in an SSH session, not in the background.  Do it on a steady table, with the board mounted as it will be used.
+
+**Step 1, gyroscope.**  Press Enter, then do not touch the board or the table for 5 seconds.  It prints:
+
+* `Gyroscope bias (deg/s)`: the reading when the board is not turning.  This is subtracted from every later reading.  The datasheet allows up to +/-3.
+* `Gyroscope noise at rest (deg/s)`: the scatter of the readings.  Expect a few hundredths of a degree per second.
+
+If it says the board moved, repeat with the board perfectly still.
+
+**Step 2, accelerometer.**  The board is rested on each of its six faces in turn.  Gravity is the reference: with an axis straight up the sensor should read +1 g, and -1 g straight down, so the difference gives each axis's offset and gain.
+
+1. It lists the positions still needed, such as `PlusZUp` (the Z axis points at the ceiling) and `MinusZUp` (it points at the floor).
+2. Rest the board on a face so that one axis points straight up or down, let go of it, and press Enter.
+3. It checks the board was still, works out which face it is on from the readings and says what it found.  You do not need to know which way the axes point: each reading tells you.  A position between two faces is refused ("not square to an axis").  Repeating a position replaces the earlier reading.
+4. When all six are recorded it prints:
+   * `Accelerometer offset (g)`: the zero-g error on each axis.  The datasheet allows up to +/-0.04 g.  Left uncorrected, an offset of 0.02 g makes a position error of about 10 meters after 10 seconds.
+   * `Accelerometer scale`: the gain correction.  It should be close to 1.
+
+Type `q` and Enter to stop early; nothing is saved unless all six positions were recorded.
+
+The results are saved in `gyro-calibration.properties` and `accelerometer-calibration.properties`, and the normal run applies them automatically.  Calibrate again if the board is remounted.
+
+The six face names also tell you the sensor's axis directions (note which axis was up for each).  That matters later: on some BerryIMU boards the magnetometer and accelerometer axes are not oriented the same way.
+
 ## Getting data off the Pi
 
 Over the nano router's network (adjust the address):
@@ -113,6 +150,8 @@ Suggested `.gitignore` lines, since these files belong to one board and one setu
 ```
 magnetometer-samples.csv
 magnetometer-calibration.properties
+gyro-calibration.properties
+accelerometer-calibration.properties
 ```
 
 # Code layout
@@ -124,8 +163,10 @@ magnetometer-calibration.properties
 | `device.nmea` | NMEA line assembly and the RMC and GGA parsers |
 | `device.ublox` | u-blox message checksum |
 | `control` | one controller per chip (behavior built on the device classes) |
-| `calibration` | magnetometer calibration |
+| `calibration` | magnetometer, gyroscope and accelerometer calibrations, and the stillness detector |
 | `math` | `Vector3` |
+
+`control.AccelerometerController` drives both the gyroscope and the accelerometer, since they are one chip (the LSM6DSL).
 
 Unit tests mirror the packages under `src/test`.  `FakeI2CBus` and `FakeGpsPort` stand in for hardware.
 
@@ -137,7 +178,7 @@ Unit tests mirror the packages under `src/test`.  `FakeI2CBus` and `FakeGpsPort`
 | I2C byte helpers and bus abstraction | done |
 | GPS over I2C: read, assemble, parse RMC and GGA, quality gate | done, verified on the board |
 | Magnetometer: read, scale to gauss, calibrate | done, field read verified on the board; calibration awaiting a run |
-| Gyroscope and accelerometer (LSM6DSL) | not started: the enable methods are empty |
+| Gyroscope and accelerometer (LSM6DSL): read in g and deg/s, gyro bias and six-position accelerometer calibration, stillness detector | done, awaiting a first run on the board |
 | Barometer (BMP388) | not started: calibration data is read but not used |
 | Navigation core (attitude, integration, zero-velocity updates) | not started |
 | Logging, replay and GPS-aided correction | not started |

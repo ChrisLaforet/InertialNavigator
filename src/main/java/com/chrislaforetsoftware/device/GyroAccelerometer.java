@@ -3,6 +3,9 @@ package com.chrislaforetsoftware.device;
 public class GyroAccelerometer extends I2CBuilder {
 
     public static final int LSM6DSL_WHO_AM_I = 0x0F;
+    public static final int LSM6DSL_WHO_AM_I_VALUE = 0x6A;
+
+    public static final int LSM6DSL_STATUS_REG = 0x1E;
 
     public static final int LSM6DSL_RAM_ACCESS = 0x01;
     public static final int LSM6DSL_CTRL1_XL = 0x10;
@@ -49,15 +52,14 @@ public class GyroAccelerometer extends I2CBuilder {
         super(busNumber, address);
     }
 
+    /**
+     * Used by unit tests to supply a simulated bus.
+     */
+    protected GyroAccelerometer(I2CBus bus, int address) {
+        super(bus, address);
+    }
+
     public String getDeviceName() {
         return "Gyro+Accelerometer";
-    }
-
-    public void enableAccelerometer() {
-
-    }
-
-    public void enableGyro() {
-
     }
 }

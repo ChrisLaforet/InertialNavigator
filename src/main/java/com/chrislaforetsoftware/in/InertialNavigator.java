@@ -1,23 +1,32 @@
 package com.chrislaforetsoftware.in;
 
 
+import com.chrislaforetsoftware.calibration.AccelerometerCalibration;
+import com.chrislaforetsoftware.calibration.GyroCalibration;
 import com.chrislaforetsoftware.calibration.MagnetometerCalibration;
+import com.chrislaforetsoftware.calibration.StillnessDetector;
+import com.chrislaforetsoftware.control.AccelerometerController;
 import com.chrislaforetsoftware.control.GpsController;
 import com.chrislaforetsoftware.control.MagnetometerController;
 import com.chrislaforetsoftware.device.Gps;
 import com.chrislaforetsoftware.device.GyroAccelerometer;
+import com.chrislaforetsoftware.device.ImuSample;
 import com.chrislaforetsoftware.device.Magnetometer;
 import com.chrislaforetsoftware.device.PressureSensor;
 import com.chrislaforetsoftware.device.nmea.GgaSentence;
 import com.chrislaforetsoftware.device.nmea.RmcSentence;
 import com.chrislaforetsoftware.math.Vector3;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public class InertialNavigator {
@@ -35,6 +44,14 @@ public class InertialNavigator {
     public static final Path MAGNETOMETER_SAMPLES_FILE = Paths.get("magnetometer-samples.csv");
     public static final long MAGNETOMETER_CALIBRATION_MILLISECONDS = 30000;
 
+    public static final String CALIBRATE_IMU_ARGUMENT = "calibrate-imu";
+    public static final Path GYRO_CALIBRATION_FILE = Paths.get("gyro-calibration.properties");
+    public static final Path ACCELEROMETER_CALIBRATION_FILE = Paths.get("accelerometer-calibration.properties");
+    public static final long IMU_READOUT_MILLISECONDS = 1000;
+    public static final long GYRO_CALIBRATION_MILLISECONDS = 5000;
+    public static final long POSE_CAPTURE_MILLISECONDS = 1500;
+    public static final int POSE_AVERAGE_SAMPLES = 100;
+
     public static final int BUS_CONTROLLER_ZERO = 0;
     public static final int BUS_CONTROLLER_ONE = 1;
 
@@ -45,6 +62,11 @@ public class InertialNavigator {
 
         if (args.length > 0 && CALIBRATE_MAGNETOMETER_ARGUMENT.equals(args[0])) {
             calibrateMagnetometer(new Magnetometer(BUS_CONTROLLER_ONE, MAGNETOMETER_ADDRESS));
+            return;
+        }
+
+        if (args.length > 0 && CALIBRATE_IMU_ARGUMENT.equals(args[0])) {
+            calibrateImu(new GyroAccelerometer(BUS_CONTROLLER_ONE, GYRO_ACCELEROMETER_ADDRESS));
             return;
         }
 
@@ -77,6 +99,8 @@ public class InertialNavigator {
                 System.out.println("Could not read " + MAGNETOMETER_CALIBRATION_FILE + ": " + e.getMessage());
             }
         }
+
+        showImu(new AccelerometerController(accelerometer));
 
         final GpsController gpsController = new GpsController(gps);
         Optional<RmcSentence> lastRmc = Optional.empty();
@@ -173,5 +197,186 @@ public class InertialNavigator {
         } catch (IOException e) {
             System.out.println("Could not save the calibration: " + e.getMessage());
         }
+    }
+
+    /**
+     * Reads the gyroscope and accelerometer for a second and prints the last reading, with the saved calibrations
+     * applied when they exist, and whether the board looked still.
+     */
+    private static void showImu(AccelerometerController controller) {
+        System.out.println("IMU present: " + controller.isPresent());
+        final List<ImuSample> samples = collectSamples(controller, IMU_READOUT_MILLISECONDS);
+        if (samples.isEmpty()) {
+            System.out.println("IMU: no readings came back.");
+            return;
+        }
+
+        final StillnessDetector stillness = new StillnessDetector();
+        for (ImuSample sample : samples) {
+            stillness.add(sample);
+        }
+        final ImuSample last = samples.get(samples.size() - 1);
+        System.out.println("IMU readings in one second: " + samples.size());
+        System.out.println("IMU acceleration (g, uncalibrated): " + last.getAcceleration() + " magnitude=" + last.getAcceleration().norm());
+        System.out.println("IMU angular rate (deg/s, uncalibrated): " + last.getAngularRate());
+
+        try {
+            if (Files.exists(ACCELEROMETER_CALIBRATION_FILE)) {
+                final Vector3 corrected = AccelerometerCalibration.load(ACCELEROMETER_CALIBRATION_FILE).apply(last.getAcceleration());
+                System.out.println("IMU acceleration (g, calibrated): " + corrected + " magnitude=" + corrected.norm());
+            }
+            if (Files.exists(GYRO_CALIBRATION_FILE)) {
+                System.out.println("IMU angular rate (deg/s, calibrated): "
+                        + GyroCalibration.load(GYRO_CALIBRATION_FILE).apply(last.getAngularRate()));
+            }
+        } catch (IOException e) {
+            System.out.println("Could not read an IMU calibration file: " + e.getMessage());
+        }
+        System.out.println("IMU board still: " + stillness.isStill());
+    }
+
+    /**
+     * Collects readings for the given time.  A bus error only costs the one reading.
+     */
+    private static List<ImuSample> collectSamples(AccelerometerController controller, long milliseconds) {
+        final List<ImuSample> samples = new ArrayList<>();
+        final long end = System.nanoTime() + milliseconds * 1000000L;
+        while (System.nanoTime() < end) {
+            try {
+                if (controller.isSampleReady()) {
+                    samples.add(controller.readSample());
+                }
+            } catch (RuntimeException e) {
+                // an occasional bus error just costs one reading
+            }
+            controller.getI2CBuilder().sleepFor(2);
+        }
+        return samples;
+    }
+
+    /**
+     * Step 1 finds the gyroscope's bias with the board still.  Step 2 rests the board in each of six positions, and
+     * works out the accelerometer's offsets and gains from gravity.  Each position is recognised from the readings, so
+     * there is no need to know which way the axes point: the program says what it found.
+     */
+    private static void calibrateImu(GyroAccelerometer device) {
+        final AccelerometerController controller = new AccelerometerController(device);
+        if (!controller.isPresent()) {
+            System.out.println("The gyroscope and accelerometer did not answer with the expected WHO_AM_I value.");
+            return;
+        }
+
+        final BufferedReader input = new BufferedReader(new InputStreamReader(System.in));
+        try {
+            System.out.println("Step 1 of 2: gyroscope.  Put the board on a steady surface and do not touch it or the table.");
+            System.out.println("Press Enter to start; keep it still for " + (GYRO_CALIBRATION_MILLISECONDS / 1000) + " seconds.");
+            if (input.readLine() == null) {
+                return;
+            }
+            calibrateGyro(controller);
+
+            System.out.println();
+            System.out.println("Step 2 of 2: accelerometer.  The board will be rested on six different faces, one at a time.");
+            calibrateAccelerometer(controller, input);
+        } catch (IOException e) {
+            System.out.println("Could not read from the keyboard: " + e.getMessage());
+        }
+    }
+
+    private static void calibrateGyro(AccelerometerController controller) {
+        final List<Vector3> rates = new ArrayList<>();
+        for (ImuSample sample : collectSamples(controller, GYRO_CALIBRATION_MILLISECONDS)) {
+            rates.add(sample.getAngularRate());
+        }
+        System.out.println("Collected " + rates.size() + " gyroscope readings.");
+
+        final Optional<GyroCalibration> calibration = GyroCalibration.fromSamples(rates);
+        if (calibration.isEmpty()) {
+            System.out.println("The board moved, or too few readings came back: try again with the board perfectly still.");
+            return;
+        }
+
+        System.out.println("Gyroscope bias (deg/s): " + calibration.get().getBias() + "  (the datasheet allows up to +/-3)");
+        System.out.println("Gyroscope noise at rest (deg/s): " + calibration.get().getNoise());
+        try {
+            calibration.get().save(GYRO_CALIBRATION_FILE);
+            System.out.println("Saved to " + GYRO_CALIBRATION_FILE);
+        } catch (IOException e) {
+            System.out.println("Could not save the calibration: " + e.getMessage());
+        }
+    }
+
+    private static void calibrateAccelerometer(AccelerometerController controller, BufferedReader input) throws IOException {
+        final Map<AccelerometerCalibration.Pose, Vector3> readings = new EnumMap<>(AccelerometerCalibration.Pose.class);
+
+        while (readings.size() < AccelerometerCalibration.Pose.values().length) {
+            final List<AccelerometerCalibration.Pose> missing = new ArrayList<>();
+            for (AccelerometerCalibration.Pose pose : AccelerometerCalibration.Pose.values()) {
+                if (!readings.containsKey(pose)) {
+                    missing.add(pose);
+                }
+            }
+            System.out.println("Still needed: " + missing + "  (for example PlusZUp means the Z axis points at the ceiling).");
+            System.out.println("Rest the board on a different face so that one axis points straight up or down, let go of it,");
+            System.out.println("then press Enter (or type q and press Enter to stop).");
+            final String answer = input.readLine();
+            if (answer == null || answer.trim().equalsIgnoreCase("q")) {
+                break;
+            }
+
+            final Vector3 average = averageStillAcceleration(controller);
+            if (average == null) {
+                System.out.println("The board was not still.  Put it down and keep clear of it, then try again.");
+                continue;
+            }
+            final Optional<AccelerometerCalibration.Pose> pose = AccelerometerCalibration.classify(average);
+            if (pose.isEmpty()) {
+                System.out.println("That was not square to an axis (reading " + average + " g).  Use a flat face.");
+                continue;
+            }
+            final boolean repeated = readings.containsKey(pose.get());
+            readings.put(pose.get(), average);
+            System.out.println("Recorded " + pose.get() + ": " + average + " g" + (repeated ? " (replacing the earlier one)" : ""));
+        }
+
+        final Optional<AccelerometerCalibration> calibration = AccelerometerCalibration.fromPoses(readings);
+        if (calibration.isEmpty()) {
+            System.out.println("Not all six positions were recorded, so the accelerometer was not calibrated.");
+            return;
+        }
+
+        System.out.println("Accelerometer offset (g): " + calibration.get().getOffset() + "  (the datasheet allows up to +/-0.04)");
+        System.out.println("Accelerometer scale: " + calibration.get().getScale());
+        try {
+            calibration.get().save(ACCELEROMETER_CALIBRATION_FILE);
+            System.out.println("Saved to " + ACCELEROMETER_CALIBRATION_FILE);
+        } catch (IOException e) {
+            System.out.println("Could not save the calibration: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Returns the average acceleration over the last part of a short recording, or null if the board was not still at
+     * the end of it.
+     */
+    private static Vector3 averageStillAcceleration(AccelerometerController controller) {
+        final List<ImuSample> samples = collectSamples(controller, POSE_CAPTURE_MILLISECONDS);
+        final StillnessDetector stillness = new StillnessDetector();
+        for (ImuSample sample : samples) {
+            stillness.add(sample);
+        }
+        if (!stillness.isStill()) {
+            return null;
+        }
+
+        final List<Vector3> accelerations = new ArrayList<>();
+        for (ImuSample sample : samples.subList(Math.max(0, samples.size() - POSE_AVERAGE_SAMPLES), samples.size())) {
+            accelerations.add(sample.getAcceleration());
+        }
+        Vector3 sum = Vector3.ZERO;
+        for (Vector3 acceleration : accelerations) {
+            sum = sum.plus(acceleration);
+        }
+        return sum.times(1.0 / accelerations.size());
     }
 }

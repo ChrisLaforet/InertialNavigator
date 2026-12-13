@@ -57,6 +57,10 @@ public class Vector3 {
             x * other.y - y * other.x);
     }
 
+    public double[] toArray() {
+        return new double[] {x, y, z};
+    }
+
     public double norm() {
         return Math.sqrt(dot(this));
     }

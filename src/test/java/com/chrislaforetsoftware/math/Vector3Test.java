@@ -61,4 +61,14 @@ class Vector3Test {
 
         assertVector(1, 2, 3, a);
     }
+
+    @Test
+    void givenVector_whenConvertingToArray_thenComponentsInOrder() {
+        final double[] values = new Vector3(1, 2, 3).toArray();
+
+        assertEquals(3, values.length);
+        assertEquals(1.0, values[0], TOLERANCE);
+        assertEquals(2.0, values[1], TOLERANCE);
+        assertEquals(3.0, values[2], TOLERANCE);
+    }
 }

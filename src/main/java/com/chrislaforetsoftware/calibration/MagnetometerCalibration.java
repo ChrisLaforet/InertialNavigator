@@ -3,9 +3,6 @@ package com.chrislaforetsoftware.calibration;
 import com.chrislaforetsoftware.math.Vector3;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -126,36 +123,15 @@ public class MagnetometerCalibration {
 
     public void save(Path path) throws IOException {
         final Properties properties = new Properties();
-        properties.setProperty("offsetX", Double.toString(offset.getX()));
-        properties.setProperty("offsetY", Double.toString(offset.getY()));
-        properties.setProperty("offsetZ", Double.toString(offset.getZ()));
-        properties.setProperty("scaleX", Double.toString(scale.getX()));
-        properties.setProperty("scaleY", Double.toString(scale.getY()));
-        properties.setProperty("scaleZ", Double.toString(scale.getZ()));
-        try (OutputStream output = Files.newOutputStream(path)) {
-            properties.store(output, "Magnetometer calibration: calibrated = (raw - offset) * scale");
-        }
+        CalibrationFile.putVector(properties, "offset", offset);
+        CalibrationFile.putVector(properties, "scale", scale);
+        CalibrationFile.write(path, properties, "Magnetometer calibration: calibrated = (raw - offset) * scale");
     }
 
     public static MagnetometerCalibration load(Path path) throws IOException {
-        final Properties properties = new Properties();
-        try (InputStream input = Files.newInputStream(path)) {
-            properties.load(input);
-        }
-        try {
-            return new MagnetometerCalibration(
-                new Vector3(number(properties, "offsetX"), number(properties, "offsetY"), number(properties, "offsetZ")),
-                new Vector3(number(properties, "scaleX"), number(properties, "scaleY"), number(properties, "scaleZ")));
-        } catch (NumberFormatException e) {
-            throw new IOException("Not a magnetometer calibration file: " + path, e);
-        }
-    }
-
-    private static double number(Properties properties, String key) {
-        final String value = properties.getProperty(key);
-        if (value == null) {
-            throw new NumberFormatException("missing " + key);
-        }
-        return Double.parseDouble(value);
+        final Properties properties = CalibrationFile.read(path);
+        return new MagnetometerCalibration(
+            CalibrationFile.getVector(properties, "offset", path),
+            CalibrationFile.getVector(properties, "scale", path));
     }
 }
