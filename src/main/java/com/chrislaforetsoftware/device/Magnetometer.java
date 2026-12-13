@@ -3,6 +3,7 @@ package com.chrislaforetsoftware.device;
 public class Magnetometer extends I2CBuilder {
 
     public static final int  LIS3MDL_WHO_AM_I =  0x0F;
+    public static final int LIS3MDL_WHO_AM_I_VALUE = 0x3D;
 
     public static final int LIS3MDL_CTRL_REG1 = 0x20;
     public static final int LIS3MDL_CTRL_REG2 = 0x21;
@@ -29,6 +30,13 @@ public class Magnetometer extends I2CBuilder {
 
     public Magnetometer(int busNumber, int address) {
         super(busNumber, address);
+    }
+
+    /**
+     * Used by unit tests to supply a simulated bus.
+     */
+    protected Magnetometer(I2CBus bus, int address) {
+        super(bus, address);
     }
 
     public String getDeviceName() {
