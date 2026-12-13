@@ -2,6 +2,8 @@ package com.chrislaforetsoftware.device;
 
 import com.chrislaforetsoftware.device.ublox.Checksum;
 
+import java.util.Arrays;
+
 public class Gps extends I2CBuilder implements GpsPort {
 
     public static final int DDC_NUMBER_BYTES_AVAILABLE_MSB = 0xfd;
@@ -39,12 +41,23 @@ public class Gps extends I2CBuilder implements GpsPort {
 
     /**
      * Every read of the data stream register returns the next byte the receiver has to send.
+     * If the bus fails part way through, the bytes already taken from the receiver are returned (they have
+     * left the receiver's buffer, so throwing them away would lose them for good).  The failure is only
+     * reported when nothing at all could be read.
      */
     @Override
     public byte[] readStream(int count) {
         final byte[] values = new byte[count];
-        for (int offset = 0; offset < count; offset++) {
-            values[offset] = readByteFrom(DDC_DATASTREAM);
+        int offset = 0;
+        try {
+            for (; offset < count; offset++) {
+                values[offset] = readByteFrom(DDC_DATASTREAM);
+            }
+        } catch (RuntimeException e) {
+            if (offset == 0) {
+                throw e;
+            }
+            return Arrays.copyOf(values, offset);
         }
         return values;
     }

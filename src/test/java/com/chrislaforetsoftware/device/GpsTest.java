@@ -48,4 +48,24 @@ class GpsTest {
         assertEquals(4, bus.getReadRegisters().size());
         assertEquals(Gps.DDC_DATASTREAM, bus.getReadRegisters().get(3).intValue());
     }
+
+    @Test
+    void givenBusFailsPartWayThroughAStreamRead_whenReadingStream_thenReturnsTheBytesAlreadyRead() {
+        final FakeI2CBus bus = new FakeI2CBus();
+        bus.setRegister(Gps.DDC_DATASTREAM, '$');
+        bus.failReadsAfter(3);
+
+        final byte[] values = new TestGps(bus).readStream(10);
+
+        assertEquals(3, values.length);
+        assertEquals((byte)'$', values[2]);
+    }
+
+    @Test
+    void givenBusFailsOnTheFirstByte_whenReadingStream_thenTheFailureIsReported() {
+        final FakeI2CBus bus = new FakeI2CBus();
+        bus.failReadsAfter(0);
+
+        assertThrows(RuntimeException.class, () -> new TestGps(bus).readStream(10));
+    }
 }

@@ -66,12 +66,15 @@ public class InertialNavigator {
                 lastGga = gpsController.getLatestGga();
                 final GgaSentence gga = lastGga.get();
                 System.out.println("GPS GGA fix=" + gga.getFixQuality() + " satellites=" + gga.getSatellitesUsed()
-                        + " hdop=" + gga.getHorizontalDilution() + " altitude(m)=" + gga.getAltitudeMeters());
+                        + " hdop=" + gga.getHorizontalDilution() + " good=" + GpsController.isGoodFix(gga) + " altitude(m)=" + gga.getAltitudeMeters());
             }
             gps.sleepFor(GPS_POLL_INTERVAL_MILLISECONDS);
         }
-        System.out.println("GPS has fix: " + gpsController.hasFix()
-                + " (I/O errors=" + gpsController.getErrorCount()
-                + ", rejected lines=" + gpsController.getRejectedLineCount() + ")");
+        System.out.println("GPS summary: good fix " + Math.round(gpsController.getGoodFixFraction() * 100)
+                + "% of " + gpsController.getGgaCount() + " GGA sentences, best HDOP=" + gpsController.getBestHdop()
+                + ", lines accepted=" + gpsController.getAcceptedLineCount()
+                + " rejected=" + gpsController.getRejectedLineCount()
+                + " (" + Math.round(gpsController.getRejectedLineFraction() * 100) + "%)"
+                + ", I/O errors=" + gpsController.getErrorCount());
     }
 }
